@@ -1,0 +1,41 @@
+# Python, local environments and package builds
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/build/
+/dist/
+
+# Machine-local settings
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+
+# Simulations and downloaded source archives
+/runs/
+/data/
+/materials/
+*.eqx
+*.npz
+!paper/codes_and_data/data/**/*.npz
+!paper/trained_models/**/*.eqx
+*.log
+
+# LaTeX intermediates. Keep manuscript PDFs, figures, tables and compact CSVs.
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.out
+*.synctex.gz
+*.toc
+*Notes.bib

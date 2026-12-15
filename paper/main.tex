@@ -1,0 +1,404 @@
+\documentclass[aps,pra,twocolumn,superscriptaddress,nofootinbib]{revtex4-2}
+
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,positioning,fit,backgrounds}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\HS}{\mathrm{HS}}
+\newcommand{\swap}{\hat{\mathcal S}}
+
+\begin{document}
+
+\title{Graph neural networks for local quantum state tomography}
+
+\author{Marcin P{\l}odzie{\'n}}
+\affiliation{Instytut Fizyki Teoretycznej, Wydzia{\l} Fizyki, Astronomii i Informatyki Stosowanej, Uniwersytet Jagiello{\'n}ski, ulica {\L}ojasiewicza 11, PL-30-348 Krak{\'o}w, Poland}
+
+\date{\today}
+
+\begin{abstract}
+Randomized single-qubit measurements give access to all few-qubit reduced states of a quantum device from one data set. At small measurement budgets shot noise dominates these reconstructions, because every correlation function rests on the few shots in which all its qubits were measured in the required bases. We propose a neural network based on a graph neural network architecture that corrects the estimates of all one-, two- and three-qubit reduced density matrices. It returns valid density matrices and applies the same learned functions to every qubit, pair and triple. A network trained on simulated devices of a few qubits therefore applies to devices of other sizes and layouts. A local form of the network, which corrects each pair and triple from its own data, accounts for most of the improvement. It reconstructs pairs and triples more accurately than projected linear inversion on chains much longer than the training devices and on square lattices, also for data without readout errors. It also outperforms readout-error mitigation and a semidefinite program that enforces positive and mutually compatible reduced states. Messages exchanged with the rest of the device further improve the reconstruction of random circuits and quenches and worsen that of one-axis-twisting states, in which every pair of qubits is equally correlated.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+
+Quantum state tomography reconstructs the state prepared by an experiment from measurements on many copies of it. The number of measurement settings needed for the full state grows exponentially with the number of qubits~\cite{Gross2010}, so that full tomography is practical only for a few qubits. Many questions about a device concern few-body quantities, such as local energies, correlation functions and the entanglement between a few qubits, which follow from the reduced states of small groups of qubits. For almost all pure states these reduced states also determine the global state~\cite{Linden2002,Chen2013,Xin2017}, and matrix-product-state tomography reconstructs the global state from local measurements~\cite{Cramer2010,Baumgratz2013,Lanyon2017}.
+
+Randomized Pauli measurements give access to all few-body reduced states from one data set~\cite{Huang2020,Elben2023}, with a number of measurements that grows logarithmically with the number of estimated observables~\cite{Huang2020} and hence with the number of qubits. Overlapping tomography reaches a similar scaling with designed settings~\cite{Cotler2020}, and the reduced states of all qubit pairs have been reconstructed experimentally with pairwise tomography networks~\cite{GarciaPerez2020}. Since every qubit is measured in a random basis, a correlation function of several qubits is estimated only from the shots in which all of them were measured in the required bases. The statistical error therefore grows quickly with the number of qubits in the reduced state. The linear-inversion estimate of a reduced state can then have negative eigenvalues and must be projected onto the density matrices~\cite{Smolin2012}. A semidefinite program that imposes positivity and the agreement of overlapping reduced states on their common qubits lowers this noise~\cite{WangSDP}. Readout errors and crosstalk add a bias, and mitigating it requires calibration measurements~\cite{Maciejewski2020,Bravyi2021,Nation2021,Chen2021} and more samples for a given accuracy~\cite{Bravyi2021}.
+
+Neural networks bring prior knowledge about the states and the noise into the reconstruction. Generative networks represent the state and are fitted to the measured data~\cite{Torlai2018,Carrasquilla2019,Torlai2019,Neugebauer2020,Cha2022}, and neural-network tomography has been developed further~\cite{Koutny2022} and extended to structured~\cite{Ma2023} and constrained~\cite{Ma2024} measurements. Supervised networks remove measurement errors from experimental tomography data~\cite{MacaronePalmieri2020} and map noisy full-state reconstructions to more accurate ones~\cite{MacaronePalmieri2024,Hu2026}. These supervised networks process the data of the full state, so their size grows with the Hilbert-space dimension and a trained network is tied to one number of qubits.
+
+Networks trained on simulated data also predict measurement statistics~\cite{Zhu2022}, predict properties from short-range correlations~\cite{Wu2023} or classical shadows~\cite{Cha2025}, reconstruct states from local measurements~\cite{Xin2019} and learn local reduced density matrices to estimate Hamiltonians~\cite{MaX2021}. Machine-learning models also mitigate errors of quantum computations~\cite{Liao2024}, including without prior knowledge of the noise~\cite{Liao2025}.
+
+Graph neural networks apply the same learned functions to every node and edge of a graph~\cite{Gilmer2017,Battaglia2018,Bronstein2021}, so that a network trained on small graphs can be applied to larger ones. Its accuracy on the larger graphs depends on the local structures seen in training~\cite{Yehudai2021}. In quantum physics, graph neural networks have been used to mitigate errors of quantum circuits~\cite{WangH2026}, to learn interactions between Rydberg atoms~\cite{Simard2025} and to predict entanglement entropies~\cite{Saleh2025}.
+
+In this work we propose a neural network based on a graph neural network architecture to reconstruct all one-, two- and three-qubit reduced states of a device from randomized Pauli measurements. The network corrects the projected linear-inversion estimates of every qubit, pair and triple with functions that are shared across the device and always return a density matrix. We train it on simulated chains, rings and ladders of a few qubits and test it on longer chains, on square lattices and on families of states absent from training. We ask how much of the reconstruction error a learned estimator removes beyond linear inversion, readout-error mitigation and semidefinite programming, and which part of this improvement requires the data of qubits outside the reconstructed group.
+
+Section~\ref{sec:prelim} reviews randomized measurements and message-passing networks, Sec.~\ref{sec:method} introduces the network and its training, Sec.~\ref{sec:results} presents the results and Sec.~\ref{sec:discussion} discusses them.
+
+\section{Preliminaries}
+\label{sec:prelim}
+
+\subsection{Reduced states from randomized measurements}
+\label{sec:rdm}
+
+We consider $L$ qubits in a state $\hat\rho$. Let $\hat\sigma^0=\hat I$ and $\hat\sigma^{x},\hat\sigma^{y},\hat\sigma^{z}$ be the Pauli matrices, with $\hat\sigma^a_i$ acting on qubit $i$. The reduced density matrix (RDM) of a set $S=\{i_1,\dots,i_k\}$ of $k$ qubits is fixed by the expectation values of the Pauli strings supported on $S$,
+\begin{equation}
+\hat\rho_S = \frac{1}{2^k}\sum_{a_1,\dots,a_k} \big\langle\hat\sigma^{a_1}_{i_1}\cdots\hat\sigma^{a_k}_{i_k}\big\rangle\,\hat\sigma^{a_1}\otimes\cdots\otimes\hat\sigma^{a_k},
+\label{eq:rdm}
+\end{equation}
+where every index runs over $\{0,x,y,z\}$ and $\langle\hat O\rangle=\Tr(\hat\rho\hat O)$. We write $\hat\rho_i$, $\hat\rho_{ij}$ and $\hat\rho_{ijk}$ for single qubits, pairs and triples. The weight $\omega$ of a Pauli string is the number of its nonidentity factors.
+
+In each of $M$ measurement settings every qubit is measured in a basis drawn uniformly from $\{x,y,z\}$, and each setting is repeated $N_s$ times, giving $N=MN_s$ shots~\cite{Huang2020,Elben2023}. A shot returns a bit $b_i\in\{0,1\}$ for every qubit, which defines the outcome $o_i=(-1)^{b_i}$. We estimate the expectation value of a Pauli string by the mean of the product of the outcomes of its nonidentity factors, taken over the shots in which each of these qubits was measured in the required basis,
+\begin{equation}
+\bar\sigma^{a_1\cdots a_k}_{S} = \frac{1}{n^{a_1\cdots a_k}_{S}}\sum_{\text{matching shots}}\ \prod_{m:\,a_m\neq0} o_{i_m},
+\label{eq:estimators}
+\end{equation}
+where $n^{a_1\cdots a_k}_{S}$ counts these shots and the estimate is set to zero when no shot matches. Substituting these estimates into Eq.~\eqref{eq:rdm} gives the linear-inversion estimate $\hat\rho^{\mathrm{LI}}_S$, a Hermitian matrix with unit trace whose partial traces coincide with the estimates of its subsets.
+
+Without readout errors, the estimate of a string $\hat P$ from $n$ matching shots is unbiased and has the variance $(1-\langle\hat P\rangle^2)/n$. A string of weight $\omega$ is matched in a binomially distributed number of settings with mean $M/3^\omega$, and when this number is large, $n$ may be replaced by its mean $N/3^\omega$. Because the Pauli strings are orthogonal in the Hilbert--Schmidt inner product, the mean squared Hilbert--Schmidt distance between the linear-inversion estimate and the true RDM is then
+\begin{equation}
+\mathbb E\,\Tr\big[(\hat\rho^{\mathrm{LI}}_S-\hat\rho_S)^2\big] \simeq \frac{1}{2^k N}\sum_{\hat P\neq\hat I} 3^{\omega(\hat P)}\big(1-\langle\hat P\rangle^2\big).
+\label{eq:li_error}
+\end{equation}
+The error is dominated by the strings of the highest weight and is largest for weakly correlated states, whose expectation values are small. The size of the device and the distance between the qubits enter only through the expectation values. For few matching settings the error exceeds Eq.~\eqref{eq:li_error}, since the mean of $1/n$ exceeds the inverse of the mean of $n$. At the budgets used in this work, strings of weight two and three are matched in only a few settings. Equation~\eqref{eq:li_error} therefore underestimates the error of pairs and triples and describes only its dependence on the weights and expectation values.
+
+Since at finite $N$ the estimate $\hat\rho^{\mathrm{LI}}_S$ can have negative eigenvalues, we replace it by the closest density matrix in the Hilbert--Schmidt norm, which has the same eigenvectors~\cite{Smolin2012}. Its eigenvalues follow by setting the smallest eigenvalues to zero one at a time and distributing their sum equally over the remaining ones, until all remaining eigenvalues are nonnegative. We call the result the projected linear-inversion estimate $\hat\rho^{\mathrm{raw}}_S$.
+
+\subsection{Noise}
+\label{sec:noise}
+
+State noise changes the state present in the device, and we model it by local depolarizing noise of strength $\gamma$ acting on qubit $i$ as
+\begin{equation}
+\mathcal D^{(i)}_\gamma(\hat\rho) = (1-\gamma)\,\hat\rho + \gamma\,\frac{\hat I_i}{2}\otimes\Tr_i\hat\rho,
+\label{eq:depol}
+\end{equation}
+where $\hat I_i$ is the identity on qubit $i$ and $\Tr_i$ the partial trace over it. Applied to every qubit, it multiplies every Pauli expectation value of weight $\omega$ by $(1-\gamma)^\omega$.
+
+Measurement noise corrupts the recorded outcomes without changing the state. Readout errors flip the recorded bit of qubit $i$ with probability $p^{01}_i$ when the ideal bit is $0$ and $p^{10}_i$ when it is $1$. On real devices crosstalk can correlate the readout errors of different qubits~\cite{Maciejewski2021} by flipping the bits of two neighbouring qubits of the device together.
+
+\subsection{Message-passing neural networks}
+\label{sec:mpnn}
+
+A message-passing neural network~\cite{Gilmer2017,Battaglia2018} attaches a learned vector $\bm h_i\in\mathbb R^{d_h}$ to every node $i$ of a graph and a vector $\bm e_{ij}\in\mathbb R^{d_h}$ to every directed edge $i\to j$. In the interaction-network form~\cite{Battaglia2016}, one round of message passing first updates every edge from its own vector and the vectors of its end nodes. It then combines the edges entering each node into a message and updates the node from its vector and its message,
+\begin{align}
+\bm e_{ij} &\leftarrow \bm e_{ij} + \phi_e\big(\bm e_{ij},\bm h_i,\bm h_j\big), \label{eq:edge_update}\\
+\bm \mu_j &= \sum_{i:\,i\to j} w_{ij}\,\bm e_{ij}, \label{eq:aggregate}\\
+\bm h_j &\leftarrow \bm h_j + \phi_h\big(\bm h_j,\bm \mu_j\big), \label{eq:node_update}
+\end{align}
+where $\phi_e$ and $\phi_h$ are multilayer perceptrons, alternating affine maps and elementwise nonlinearities with trainable parameters, and the weights satisfy $\sum_i w_{ij}=1$. The weights are either equal or computed by graph attention~\cite{Velickovic2018}, which assigns a learned score to every incoming edge and normalises the exponentials of the scores over the edges entering the node.
+
+The same $\phi_e$ acts on all edges and the same $\phi_h$ on all nodes, so the number of parameters does not depend on the size of the graph. A trained network therefore applies to graphs of other sizes~\cite{Yehudai2021}.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Reconstruction task}
+\label{sec:task}
+
+From the outcomes of one state measured in $M$ random settings with $N_s$ shots each, we reconstruct the RDMs of all $L$ qubits, all pairs and all triples. The simulated device has a coupling graph $\mathcal G_{\mathrm{dev}}$, on which the states are prepared and crosstalk acts. The reconstruction has no access to this graph or to a calibration of the measurement errors.
+
+The target is the state present in the device, whose RDMs $\hat\tau_S$ include the depolarizing noise of Eq.~\eqref{eq:depol} and exclude the measurement noise, and from here on $\hat\rho_S$ denotes a reconstruction. The data of a single device do not fully separate the depolarizing noise from the measurement noise, because a symmetric readout flip with probability $q$ changes every measured mean in the same way as depolarizing noise of strength $2q$. A learned reconstruction therefore removes measurement noise to the extent that the simulated devices of the training set represent the device at hand.
+
+To measure the accuracy, we use the squared Hilbert--Schmidt distance
+\begin{equation}
+D^2_{\HS}(\hat\rho,\hat\tau) = \Tr\big[(\hat\rho-\hat\tau)^2\big],
+\label{eq:hs}
+\end{equation}
+averaged over all qubits, pairs or triples of a device and over the test states.
+
+\subsection{Network}
+\label{sec:network}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/fig_concept.tex}}\\[4mm]
+\begin{minipage}[c]{0.27\textwidth}
+\centering
+\resizebox{\linewidth}{!}{\input{figures/fig_setup.tex}}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.70\textwidth}
+\centering
+\resizebox{\linewidth}{!}{\input{figures/fig_network.tex}}
+\end{minipage}
+\caption{Reconstruction of local reduced states by a graph neural network. (a) Every qubit is measured in a random Pauli basis in each of $M$ settings, and every setting is repeated $N_s$ times. (b) Linear inversion of the shots gives noisy estimates of all single-qubit, pair and triple RDMs, which are placed on the complete graph of the qubits. (c) The network corrects each estimate with functions that are the same for every qubit, pair and triple. Through messages, which are weighted sums of the vectors of its pairs, a qubit receives information from the rest of the device, and the local network uses no messages. (d) The outputs are density matrices, and a network trained on a few qubits applies to larger devices. (e) The network is trained on simulated chains, rings and ladders of four to eight qubits and tested on longer chains and on square lattices, which are wider than the two-leg ladders of training. (f) In the architecture, encoders map the data of every qubit, pair and triple to vectors, which are refined in $K$ rounds. In each round the triple and edge vectors are updated from the vectors of their qubits. The edges then form a pair message $\bm\mu$ with learned weights and the triples a triple message $\bm\nu$, and the qubit vectors are updated from both. Decoders add corrections to the Cholesky vectors [Eq.~\eqref{eq:cholesky}] of the projected estimates, and the corrected vectors are mapped to density matrices and averaged over the orderings of every pair and triple.}
+\label{fig:network}
+\end{figure*}
+
+To reconstruct all RDMs at once, we place the measured data on a complete graph whose nodes are the $L$ qubits and whose edges are all pairs, with every triple as a third kind of object (Fig.~\ref{fig:network}). Pairs enter in both orderings $i\to j$ and $j\to i$, and triples in all six orderings.
+
+To guarantee that every output is a density matrix, we parametrise every RDM of dimension $d=2^k$ by a real Cholesky vector $\bm\theta\in\mathbb R^{d^2}$, following Ref.~\cite{MacaronePalmieri2024}. The first $d$ entries of $\bm\theta$ fill the diagonal of a lower-triangular matrix $\hat C$, and the next $d(d-1)/2$ entries give the real parts and the last $d(d-1)/2$ entries the imaginary parts of the elements below the diagonal. The map
+\begin{equation}
+\hat\rho(\bm\theta) = \frac{\hat C\hat C^\dagger + \epsilon\,(\|\bm\theta\|^2+\delta)\,\hat I}{\Tr\big[\hat C\hat C^\dagger + \epsilon\,(\|\bm\theta\|^2+\delta)\,\hat I\big]},
+\label{eq:cholesky}
+\end{equation}
+with small positive constants $\epsilon$ and $\delta$, returns a density matrix for every $\bm\theta$. The factor $\|\bm\theta\|^2$ makes the output nearly invariant under a rescaling of $\bm\theta$.
+
+Every input is computed from the measured data alone and does not refer to $L$ or to the position of a qubit. The input of qubit $i$ consists of the three estimates $\bar\sigma^a_i$, the numbers $3n^a_i/N$ of shots measured in each basis divided by their mean, the number $\log_{10}(1+N)/6$, which encodes the total number of shots $N$, and the Cholesky vector $\bm\theta^{\mathrm{raw}}_i$ of $\hat\rho^{\mathrm{raw}}_i$. The input of an ordered pair or triple consists, analogously, of its nine or twenty-seven correlators of full weight, their shot numbers divided by their means $N/9$ or $N/27$, and the Cholesky vector of its projected estimate. Projected estimates are often rank deficient, so we mix them with a small multiple of the identity before computing their Cholesky vectors, which makes the Cholesky factor unique.
+
+Encoders map these inputs to vectors $\bm h_i$, $\bm e_{ij}$ and $\bm t_{ijk}$ in $\mathbb R^{d_h}$. In each of $K$ rounds, the triple vectors are updated first,
+\begin{equation}
+\bm t_{ijk} \leftarrow \bm t_{ijk} + \phi_t\big(\bm t_{ijk},\bm h_i,\bm h_j,\bm h_k\big),
+\label{eq:triple_update}
+\end{equation}
+then the edge vectors by Eq.~\eqref{eq:edge_update}, and finally the node vectors by $\bm h_j\leftarrow\bm h_j+\phi_h(\bm h_j,\bm\mu_j,\bm\nu_j)$, where $\bm\nu_j$ is the mean of the vectors of all ordered triples that contain qubit $j$.
+
+The weights of the pair message, Eq.~\eqref{eq:aggregate}, are computed from the data by graph attention with $n_h$ heads. After each edge update, $\bm e_{ij}$ is split into $n_h$ blocks $\bm e^{(m)}_{ij}$, and a trainable affine map of the full vector $\bm e_{ij}$ gives one score $a^{(m)}_{ij}$ per block. This score is computed from the edge vector alone, which carries the vectors of both qubits through the update of Eq.~\eqref{eq:edge_update}. Block $m$ of the message is then $\bm\mu^{(m)}_j=\sum_{i\neq j} w^{(m)}_{ij}\bm e^{(m)}_{ij}$ with
+\begin{equation}
+w^{(m)}_{ij}=\frac{\exp a^{(m)}_{ij}}{\sum_{l\neq j}\exp a^{(m)}_{lj}}.
+\label{eq:attention}
+\end{equation}
+
+Through the messages, the correction of one pair depends on the data of all other qubits. To measure what this exchange contributes, we train two further variants with the same architecture and number of parameters, in which the attention parameters are unused. One uses equal weights $w_{ij}=1/(L-1)$. The other, which we call the local network, has no messages, $\bm\mu_j=\bm\nu_j=0$, so that the correction of a pair or triple uses only its own data and the data of its qubits.
+
+Decoders add corrections to the Cholesky vectors of the projected estimates,
+\begin{align}
+\bm\theta_i &= \bm\theta^{\mathrm{raw}}_i + \psi_1(\bm h_i), \nonumber\\
+\bm\theta_{i\to j} &= \bm\theta^{\mathrm{raw}}_{i\to j} + \psi_2(\bm e_{ij},\bm h_i,\bm h_j), \label{eq:decoder}\\
+\bm\theta_{(ijk)} &= \bm\theta^{\mathrm{raw}}_{(ijk)} + \psi_3(\bm t_{ijk},\bm h_i,\bm h_j,\bm h_k), \nonumber
+\end{align}
+where $(ijk)$ denotes an ordered triple. The last layers of the decoders are initialised to zero, so that an untrained network returns the projected linear-inversion estimates, up to the regularisation of the Cholesky vectors, and training learns only the correction.
+
+Since the decoded matrix of one ordering refers to the qubits in that order, the final RDMs average the orderings,
+\begin{align}
+\hat\rho_{ij} &= \tfrac{1}{2}\big[\hat\rho^{(i\to j)} + \swap\,\hat\rho^{(j\to i)}\swap\big], \label{eq:pair}\\
+\hat\rho_{ijk} &= \tfrac{1}{6}\sum_{\pi}\hat\Pi_\pi^{\dagger}\,\hat\rho^{(\pi(ijk))}\,\hat\Pi_\pi, \label{eq:triple}
+\end{align}
+where $\swap$ exchanges two qubits and $\hat\Pi_\pi$ reorders the three qubits by the permutation $\pi$. As convex combinations of density matrices, the reconstructed RDMs are positive semidefinite with unit trace, and relabelling the qubits permutes them accordingly. The number of parameters does not depend on $L$, whereas at fixed $d_h$ and $K$ the cost of a forward pass grows as $L^3$, because all triples are included.
+
+\subsection{Training}
+\label{sec:training}
+
+We fit the parameters of all learned functions by minimising, over a training set of simulated states and devices, the mean of the loss
+\begin{align}
+\mathcal L ={}& \frac{1}{|\mathcal P|}\sum_{(ij)\in\mathcal P} D^2_{\HS}(\hat\rho_{ij},\hat\tau_{ij})
++ \frac{\lambda_1}{L}\sum_{i} D^2_{\HS}(\hat\rho_i,\hat\tau_i) \nonumber\\
+&+ \frac{\lambda_3}{|\mathcal T|}\sum_{(ijk)\in\mathcal T} D^2_{\HS}(\hat\rho_{ijk},\hat\tau_{ijk}) + \lambda_c\, \mathcal C,
+\label{eq:loss}
+\end{align}
+where $\mathcal P$ and $\mathcal T$ are the sets of unordered pairs and triples. The consistency term
+\begin{align}
+\mathcal C ={}& \frac{1}{|\mathcal P|}\sum_{(ij)\in\mathcal P}\Big[D^2_{\HS}(\Tr_j\hat\rho_{ij},\hat\rho_i)+D^2_{\HS}(\Tr_i\hat\rho_{ij},\hat\rho_j)\Big] \nonumber\\
+&+ \frac{1}{|\mathcal T|}\sum_{(ijk)\in\mathcal T}\Big[\sum_{(ab)\subset(ijk)} D^2_{\HS}(\Tr_{\overline{ab}}\,\hat\rho_{ijk},\hat\rho_{ab}) \nonumber\\
+&\qquad\qquad + \sum_{a\in(ijk)} D^2_{\HS}(\Tr_{\bar a}\,\hat\rho_{ijk},\hat\rho_a)\Big]
+\label{eq:consistency}
+\end{align}
+compares the marginals of every reconstructed pair and triple with the reconstructed RDMs of its subsets, with $\Tr_{\overline{ab}}$ and $\Tr_{\bar a}$ the partial traces over the remaining qubits of the triple. The RDMs of one global state satisfy these conditions exactly, whereas independently decoded outputs do not.
+
+Half of the training states are random circuits of Haar-random two-qubit gates on the couplings of $\mathcal G_{\mathrm{dev}}$, applied to products of Haar-random single-qubit states, and a small fraction are such product states alone. To build the circuits, we split the couplings into the colour classes of an edge colouring. Each layer applies independent gates to all couplings of one class, and successive layers cycle through the classes, so that on a chain the circuit is a brickwork circuit. The other half are ground states of the disordered transverse-field Ising and XXZ models
+\begin{align}
+\hat H_{\mathrm{I}} &= -\sum_{\langle ij\rangle} J_{ij}\hat\sigma^z_i\hat\sigma^z_j - \sum_i h_i\hat\sigma^x_i, \nonumber\\
+\hat H_{\mathrm{XXZ}} &= \sum_{\langle ij\rangle}\big[J_{ij}\big(\hat\sigma^x_i\hat\sigma^x_j+\hat\sigma^y_i\hat\sigma^y_j\big)+\Delta_{ij}\hat\sigma^z_i\hat\sigma^z_j\big] + \sum_i h_i\hat\sigma^z_i,
+\label{eq:train_ham}
+\end{align}
+where $\langle ij\rangle$ runs over the couplings of $\mathcal G_{\mathrm{dev}}$. Each Ising state has its own mean coupling and field, each XXZ state its own mean anisotropy, and the couplings, fields and anisotropies carry independent disorder (Table~\ref{tab:params}). A longitudinal field of negligible strength selects one of the two ordered Ising ground states.
+
+The training devices are chains, rings and ladders of four to eight qubits, and every sample has its own device. Its depolarizing strength and crosstalk probability are drawn uniformly from fixed ranges, and its readout flip probabilities vary smoothly over neighbouring qubits of $\mathcal G_{\mathrm{dev}}$. Appendix~\ref{app:numerics} gives all distributions and ranges, the network size and the optimiser.
+
+\subsection{Test states and reference estimators}
+\label{sec:evaluation}
+
+We test the trained networks on chains of up to sixteen qubits and on square lattices of up to four by four qubits [Fig.~\ref{fig:network}(e)], and on chains of thirty-two qubits prepared as matrix-product states~\cite{Schollwock2011}. The device parameters are drawn from the training ranges. Errors of the networks are averaged over three independently trained copies.
+
+The test states come from four families with different correlations. The first consists of fresh random circuits and product states from the training distribution, which test the transfer to new sizes and layouts. Two families come from the mixed-field Ising model
+\begin{equation}
+\hat H = -J\sum_{\langle ij\rangle}\hat\sigma^z_i\hat\sigma^z_j - h_x\sum_i\hat\sigma^x_i + h_z\sum_i\hat\sigma^z_i
+\label{eq:mfim}
+\end{equation}
+on the couplings of the device. Quenched states evolve from $|0\cdots0\rangle$ under $\hat H$ at $J=1$, $h_x=1.05$ and $h_z=0.5$, for times drawn uniformly from $[0,5]$. Ground states of $\hat H$ are taken at $J=1$, with $h_x$ uniform in $[0.2,2]$ and $|h_z|$ uniform in $[0.05,0.5]$ with a random sign. On chains they cover both sides of the critical point $h_x=J$ of the transverse-field chain, and their correlations decay with distance.
+
+The fourth family consists of the one-axis-twisting states $e^{-it\hat J_z^2}|{+}\cdots{+}\rangle$ with $t$ uniform in $[0,\pi)$~\cite{Kitagawa1993}, where $\hat J_z=\frac12\sum_i\hat\sigma^z_i$ and $|{+}\rangle=(|0\rangle+|1\rangle)/\sqrt2$. The collective twisting correlates every pair of qubits equally, irrespective of their distance on the device.
+
+On identical data we compare the networks with the projected linear-inversion estimate $\hat\rho^{\mathrm{raw}}$ and with the product $\hat\rho^{\mathrm{raw}}_i\otimes\hat\rho^{\mathrm{raw}}_j$ of the projected single-qubit estimates. The product estimate sets all correlations between the two qubits to zero and needs no training. A shrinkage estimator mixes $\hat\rho^{\mathrm{raw}}$ with the maximally mixed state, with one weight each for qubits, pairs and triples fitted by least squares on the training set.
+
+Readout-mitigated linear inversion corrects the independent readout flips of every qubit with the exact flip probabilities of the simulated device~\cite{Maciejewski2020,Bravyi2021} and leaves crosstalk uncorrected. Independent flips turn the mean of a single-qubit outcome into $p^{10}_i-p^{01}_i+\kappa_i\langle\hat\sigma^a_i\rangle$ with the contraction factor $\kappa_i=1-p^{01}_i-p^{10}_i$, which the mitigation bounds below by $0.05$. The mitigation inverts this relation and its analogue for products of outcomes before linear inversion, clips the corrected correlators to $[-1,1]$ and projects the result as above.
+
+A semidefinite program imposes the positivity and marginal-compatibility constraints of Ref.~\cite{WangSDP} on the linear-inversion estimates. It returns the density matrices $\hat\eta_S$ of all qubits, pairs and triples $S$ that minimise
+\begin{equation}
+\sum_S \Tr\big[(\hat\eta_S-\hat\rho^{\mathrm{LI}}_S)^2\big]
+\label{eq:sdp}
+\end{equation}
+subject to $\hat\eta_S\succeq0$ (positive semidefinite), $\Tr\hat\eta_S=1$ and $\Tr_{S\setminus S'}\hat\eta_S=\hat\eta_{S'}$ for every $S'\subset S$,
+so that every pair is the marginal of its triples and every qubit the marginal of its pairs. We solve it for the unmitigated and for the readout-mitigated linear-inversion estimates.
+
+To separate the correlations of a pair from its single-qubit content, we use the connected correlations
+\begin{equation}
+C^{ab}_{ij} = \langle\hat\sigma^a_i\hat\sigma^b_j\rangle - \langle\hat\sigma^a_i\rangle\langle\hat\sigma^b_j\rangle, \qquad a,b\in\{x,y,z\},
+\label{eq:connected}
+\end{equation}
+which every estimator predicts from its own pair and single-qubit outputs. Their squared deviation from the target, averaged over the nine combinations of $a$ and $b$, is the connected-correlation error.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Accuracy on larger devices and a new layout}
+\label{sec:transfer}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_accuracy.pdf}
+\caption{Mean squared Hilbert--Schmidt error of the reconstructed pair (top row) and triple (bottom row) RDMs, divided by the mean error of projected linear inversion on the same data, as a function of the number of qubits. The columns show (a,e) random circuits and product states, (b,f) quenches and (c,g) ground states of the mixed-field Ising model, and (d,h) one-axis-twisting states. Blue circles mark the network with attention messages and orange triangles the local network without messages. Solid lines with filled markers are chains, dashed lines with open markers are square lattices, and stars are thirty-two-qubit chains of matrix-product states, joined by dotted lines to the sixteen-qubit chains. The networks were trained on devices of at most eight qubits. Error bars give the standard deviation over three trained networks.}
+\label{fig:accuracy}
+\end{figure*}
+
+For every family of test states, the network with messages and the local network reconstruct the pair and triple RDMs more accurately than projected linear inversion (Fig.~\ref{fig:accuracy}). The improvement holds on chains up to four times longer than the largest training device and on square lattices. Square lattices are reconstructed about as accurately as chains of the same size for random circuits, less accurately for quenches and more accurately for ground states. On random circuits and quenches the relative error of the network with messages decreases with the size of the device. The relative gain is larger for triples than for pairs for every family.
+
+The shrinkage estimator, a uniform reduction of the purity fitted to the training data, lowers the pair error only slightly and raises it for the Ising ground states (data package~\cite{Repo}). It therefore accounts for only a small part of the improvement achieved by the networks.
+
+The local network already accounts for most of the improvement, and messages lower the error further on random circuits and quenches. On one-axis-twisting states and on ground states of chains, the network with messages is less accurate than the local network, and on twisting states it improves the pair error only modestly over linear inversion. On ground states of the twelve- and sixteen-qubit square lattices it is again the more accurate of the two. On chains, equal message weights give pair and triple errors close to those of attention (data package~\cite{Repo}), so the learned attention weights add little to the exchange of information itself.
+
+\subsection{Shot noise and readout bias}
+\label{sec:readout}
+
+\begin{table}[t]
+\caption{Mean squared Hilbert--Schmidt error of the two-qubit RDMs on chains and $4\times4$ square lattices of sixteen qubits. The upper block shows test data with readout errors, crosstalk and depolarization, reconstructed by projected linear inversion (LI), by LI after readout-error mitigation with the exact flip probabilities, and by the networks. The lower block shows test states of the same families, drawn with the seeds of the main test sets and measured with shot noise only, reconstructed by LI and by the same trained networks. Network errors are averaged over three trained networks.}
+\label{tab:readout}
+\begin{ruledtabular}
+\begin{tabular}{lcccccc}
+ & \multicolumn{4}{c}{chain} & \multicolumn{2}{c}{square} \\
+ & circ. & quench & ground & twist. & quench & ground \\
+\hline
+\multicolumn{7}{l}{with readout errors} \\
+LI & 0.060 & 0.059 & 0.054 & 0.059 & 0.056 & 0.060 \\
+LI, mitigated & 0.069 & 0.073 & 0.047 & 0.064 & 0.067 & 0.050 \\
+attention & 0.020 & 0.017 & 0.032 & 0.056 & 0.027 & 0.011 \\
+local & 0.024 & 0.023 & 0.019 & 0.028 & 0.033 & 0.014 \\
+\hline
+\multicolumn{7}{l}{shot noise only} \\
+LI & 0.052 & 0.053 & 0.032 & 0.045 & 0.050 & 0.032 \\
+attention & 0.018 & 0.022 & 0.046 & 0.048 & 0.035 & 0.011 \\
+local & 0.022 & 0.022 & 0.018 & 0.023 & 0.035 & 0.012 \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+The simulated readout errors and crosstalk bias the measured correlators, whereas the target RDMs exclude them, so part of the improvement can come from removing this bias. Readout-mitigated linear inversion, which removes the bias of independent flips, lowers the single-qubit error of linear inversion on every test (data package~\cite{Repo}). For pairs it is more accurate than linear inversion only on ground states (Table~\ref{tab:readout}), because dividing by the contraction factors of the flips enlarges the shot noise of the correlators. Both networks reconstruct pairs more accurately than readout-mitigated inversion on every test.
+
+To isolate the shot noise, we apply the trained networks to test states of the same families, drawn with the seeds of the main test sets and measured with shot noise only, without depolarization, readout errors and crosstalk. The local network remains more accurate than linear inversion for pairs and triples on every test. Both networks keep most of their pair gain on random circuits and chain quenches and a smaller gain on square-lattice quenches (Table~\ref{tab:readout}). The network with messages is less accurate than linear inversion for pairs of chain ground states and twisting states. For single qubits, both networks are less accurate than linear inversion on most of these tests (data package~\cite{Repo}). A network therefore has to be trained with a noise model that represents the device it is applied to.
+
+\subsection{Origin of the improvement}
+\label{sec:distance}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_distance.pdf}
+\caption{Pair error (top row) and error of the connected correlations of Eq.~\eqref{eq:connected} (bottom row) as a function of the distance between the two qubits up to eight on a chain of sixteen qubits, averaged over all pairs at that distance, for (a,e) random circuits and product states, (b,f) quenches, (c,g) Ising ground states and (d,h) one-axis-twisting states. Grey squares mark projected linear inversion, purple diamonds the product of the projected single-qubit states, blue circles the network with messages and orange triangles the local network. Error bars give the standard deviation over three trained networks.}
+\label{fig:distance}
+\end{figure*}
+
+The linear-inversion error of a pair is nearly independent of the distance between its two qubits (Fig.~\ref{fig:distance}), as expected from Eq.~\eqref{eq:li_error}. The product of single-qubit states has almost no connected-correlation error for distant pairs of random circuits, quenches and ground states, whose true correlations nearly vanish. Most of the linear-inversion error of distant pairs is therefore the noise of correlations that the state does not carry. For neighbouring pairs the error of the product estimate exceeds that of both networks, and for twisting states it exceeds that of linear inversion at every distance.
+
+The local network reduces the connected-correlation error at every distance and for every family, including the twisting states, whose correlations do not decay [Fig.~\ref{fig:distance}(h)]. For distant pairs of random circuits and quenches, however, it keeps a finite error where the product estimate has almost none.
+
+The network with messages, which also receives the data of all other qubits, lowers the connected-correlation error of these distant pairs to a small fraction of that of linear inversion and well below that of the local network [Figs.~\ref{fig:distance}(e) and~\ref{fig:distance}(f)]. It also reconstructs the correlations of neighbouring pairs more accurately than the product estimate. Averaged over all pairs of a quench, its pair error is close to that of the product estimate (data package~\cite{Repo}).
+
+On twisting states, however, the connected-correlation error of the network with messages stays at the level of linear inversion for all distances, whereas the local network halves it [Fig.~\ref{fig:distance}(h)]. On ground states of chains the network with messages predicts spurious correlations between distant qubits, whose error increases with distance before it saturates [Fig.~\ref{fig:distance}(g)]. It also raises the single-qubit error above that of linear inversion (data package~\cite{Repo}).
+
+A broader training set keeps the number of states and replaces part of the random circuits by circuits with gates between distant qubits. It also replaces part of the disordered Ising ground states by ground states in a longitudinal field. On the same test states, training on this set makes the network with messages more accurate than the local network on the mixed-field ground states. The single-qubit and pair errors of the twisting states remain almost unchanged (data package~\cite{Repo}). The quench error of the network with messages rises, most on square lattices, where this network becomes less accurate than the local one.
+
+\subsection{Measurement budget}
+\label{sec:budget}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_budget.pdf}
+\caption{Pair error on chains of twelve qubits as a function of the number of measurement settings, with ten shots per setting, for random circuits and product states (solid lines, filled markers) and mixed-field Ising ground states (dotted lines, open markers). One network with messages and one local network were trained on all budgets of Table~\ref{tab:params} together.}
+\label{fig:budget}
+\end{figure}
+
+The networks are most useful at small measurement budgets, where shot noise dominates (Fig.~\ref{fig:budget}). We train one network with messages and one local network on data with several budgets together. On random circuits the error of both networks relative to linear inversion is smallest at twenty-five settings and grows steadily for larger budgets. On Ising ground states the local network is the more accurate one at all but the smallest budget, as on the longer chains of Fig.~\ref{fig:accuracy}(c).
+
+\subsection{Comparison with other estimators}
+\label{sec:architectures}
+
+\begin{table}[t]
+\caption{Mean squared Hilbert--Schmidt error of the two-qubit RDMs on eight-qubit chains for the same measurement records. Projected linear inversion (LI) and the semidefinite program (SDP) of Eq.~\eqref{eq:sdp} are applied to unmitigated and to readout-mitigated estimates. The perceptron receives the data of all qubits and of both orderings of every pair of an eight-qubit device as one vector and is trained and tested at eight qubits. The graph networks are trained either on the same eight-qubit devices or on all training sizes. Network errors are averaged over three trained networks.}
+\label{tab:architectures}
+\begin{ruledtabular}
+\begin{tabular}{lcccc}
+ & circuits & quench & ground & twisting \\
+\hline
+LI & 0.061 & 0.058 & 0.052 & 0.059 \\
+LI, mitigated & 0.067 & 0.070 & 0.046 & 0.061 \\
+SDP & 0.044 & 0.037 & 0.056 & 0.047 \\
+SDP, mitigated & 0.040 & 0.038 & 0.045 & 0.041 \\
+perceptron & 0.048 & 0.039 & 0.041 & 0.099 \\
+attention, eight qubits & 0.029 & 0.026 & 0.040 & 0.079 \\
+local, eight qubits & 0.031 & 0.027 & 0.021 & 0.038 \\
+attention, all sizes & 0.029 & 0.026 & 0.037 & 0.053 \\
+local, all sizes & 0.030 & 0.028 & 0.020 & 0.035 \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+The semidefinite program of Eq.~\eqref{eq:sdp} lowers the pair error of linear inversion on random circuits, quenches and twisting states, and from readout-mitigated estimates also on ground states (Table~\ref{tab:architectures}). Both graph networks reconstruct the pairs more accurately than either version on every family, except that on twisting states the network with messages is less accurate than the semidefinite program. For triples, both networks are more accurate than the semidefinite program on every family.
+
+We also compare the graph networks with two networks that process the device as a whole. The first is a perceptron that receives the data of all qubits and of both orderings of every pair of an eight-qubit device as a single vector. It outputs corrections to all single-qubit and pair Cholesky vectors, which are mapped to density matrices as for the graph networks, and it is trained with the same loss without the triple terms. The perceptron is tied to that number of qubits and must learn the permutation symmetry of the qubits from data. Trained on the same eight-qubit records, the local graph network reconstructs the pairs more accurately than this perceptron for every family (Table~\ref{tab:architectures}). The network with messages does so for every family except the ground states, where the two are comparable. The graph networks also receive the triple data and their targets, which the perceptron lacks.
+
+The second is the full-state network of Ref.~\cite{MacaronePalmieri2024}, which corrects the linear-inversion estimate of the full state. On four-qubit devices, projecting this full estimate gives less accurate pair marginals than projecting each pair estimate. The full-state network also gives less accurate pair marginals than the projected linear-inversion estimate of each pair on every family (data package~\cite{Repo}). This holds both with the loss of Ref.~\cite{MacaronePalmieri2024} and with a residual connection and the Hilbert--Schmidt loss.
+
+\section{Discussion}
+\label{sec:discussion}
+
+A graph neural network trained on small simulated devices reconstructs the few-qubit reduced states more accurately than projected linear inversion on much longer chains and on square lattices wider than the training devices. It returns valid density matrices and uses no calibration measurements. A correction that uses only the data of the reconstructed qubits removes a large part of the reconstruction error of pairs and triples for every family of states we tested. Because this gain persists without readout errors, it comes mainly from a reduction of shot noise. It exceeds the gain of readout-error mitigation and of a semidefinite program that enforces positive and compatible reduced states.
+
+With messages from the rest of the device, the network also removes most of the correlation noise of distant qubits that the local correction leaves for random circuits and quenches on chains. For one-axis-twisting states and for mixed-field Ising ground states on chains, however, the network with messages is less accurate than the local network. Among the networks tested here, the local network is therefore the more reliable choice when the structure of the measured states is unknown.
+
+Networks trained with readout errors reconstruct single qubits less accurately than linear inversion on most data sets without them. Applying the networks to experimental data therefore requires a training ensemble whose simulated readout errors and crosstalk represent the detector of the device.
+
+\appendix
+
+\section{Numerical methods}
+\label{app:numerics}
+\begin{table}[!htbp]
+\caption{Parameters of the simulations, the networks and the training. All parameters are drawn uniformly from the stated ranges, the readout probabilities separately for every qubit and the other device parameters once per device. $u$ denotes an independent uniform number in $[-1,1]$.}
+\label{tab:params}
+\begin{ruledtabular}
+\begin{tabular}{lp{0.54\columnwidth}}
+depolarizing strength & $\gamma\in[0,0.05]$ \\
+readout flip probabilities & $p^{01}_i\in[0,0.05]$, $p^{10}_i\in[0,0.10]$ \\
+crosstalk & joint flip probability $\in[0,0.01]$, the same for all couplings of a device \\
+measurements & $M=50$ settings of $N_s=10$ shots \\
+training devices & chains, rings and ladders of $4$, $6$, $8$ qubits \\
+training states & $1000$ per size and layout, $100$ for validation; each state a circuit with probability $1/2$ (a product state with probability $0.1$ within this family), an Ising or XXZ ground state with probability $1/4$ each \\
+training circuits & depth uniform in $1$ to $8$ \\
+Ising, Eq.~\eqref{eq:train_ham} & $J_{ij}=\bar J(1+0.2u)$, $h_i=\bar h(1+0.2u)$, $\bar J\in[0.5,1.5]$, $\bar h\in[0.2,2]$, longitudinal field $\pm10^{-3}$ \\
+XXZ, Eq.~\eqref{eq:train_ham} & $J_{ij}=1+0.2u$, $\Delta_{ij}=\bar\Delta(1+0.2u)$, $\bar\Delta\in[-1.5,1.5]$, $h_i=0.5u$ \\
+broader ensemble & $0.35$ circuits, $0.15$ circuits of $gL$ gates on random pairs, $g\in[0.5,2]$, $0.125$ Ising, $0.125$ Ising with $h^z_i=\bar h_z(1+0.2u)$, $\bar h_z\in[-0.5,0.5]$, $0.25$ XXZ \\
+Cholesky map & $\epsilon=10^{-8}$, $\delta=10^{-24}$, inputs regularised as $(\hat\rho+10^{-4}\hat I)/(1+10^{-4}d)$ \\
+test devices & chains of $8$, $12$, $16$ qubits, square lattices of $3\times3$, $3\times4$, $4\times4$ qubits, matrix-product chains of $16$ and $32$ qubits \\
+test states & $150$ per family, size and layout, $100$ at $16$ qubits, $40$ for matrix-product states \\
+budget study & $M\in\{10,25,50,100,200\}$ at $N_s=10$ and $(M,N_s)=(500,1)$, $(100,5)$, $(25,20)$, $(10,50)$, $200$ training and $30$ validation states per budget, size and layout on chains and rings of $4$ to $8$ qubits, $100$ test states per budget on $12$-qubit chains, one network per variant \\
+graph network & $d_h=64$, $K=3$ rounds, $n_h=4$ heads, $224\,352$ parameters in every variant \\
+training & $30$ epochs, learning rate $2\times10^{-3}$, weight decay $10^{-4}$, gradient clipping at norm $1$, batches of $64$, loss weights $\lambda_1=\lambda_3=1$ and $\lambda_c=0.1$ \\
+perceptron & two hidden layers of width $512$, $1\,759\,136$ parameters \\
+full-state network & re-implementation of Ref.~\cite{MacaronePalmieri2024} with $16$ convolution kernels of length $5$, $4$ attention heads, feed-forward width $512$, $526\,257$ parameters, trained with a constant learning rate $10^{-3}$ and batches of $64$ for $200$ epochs on $1000$ states per layout of four-qubit chains, rings and ladders and tested on $150$ four-qubit chain states per family \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+
+Table~\ref{tab:params} lists the parameters of the simulations, the networks and the training. The scripts of the repository~\cite{Repo} regenerate every number reported here, and its companion notebooks explain each step of the implementation, from the generation of the data sets through the training to the evaluation.
+
+State vectors are evolved with the action of the matrix exponential~\cite{AlMohy2011}, and ground states are obtained by dense diagonalisation with NumPy~\cite{Harris2020} for $L\le6$ and with the Lanczos method~\cite{Lehoucq1998} of SciPy~\cite{Virtanen2020} for larger $L$. The thirty-two-qubit test states are matrix-product states of bond dimension at most $64$, prepared by truncated gate application, time-evolving block decimation~\cite{Vidal2004} and the density-matrix renormalisation group~\cite{White1992} with quimb~\cite{Gray2018}, and sampled exactly~\cite{Ferris2012}. On sixteen qubits the network errors on such states differ by at most about a fifth from those on state-vector test states.
+
+Outcomes are sampled from the Born probabilities of each setting. Depolarizing noise replaces each outcome bit by a random one with probability $\gamma$, which reproduces Eq.~\eqref{eq:depol} exactly for product Pauli measurements. Readout errors then flip the bit after the basis change, and crosstalk finally flips both bits of each coupling with the crosstalk probability of the device, independently for every coupling and shot. To correlate the readout flip probabilities spatially, we replace independent Gaussian numbers on the qubits three times by the mean over each qubit and its neighbours on $\mathcal G_{\mathrm{dev}}$, separately for $p^{01}$ and $p^{10}$. The averaged numbers are standardised, mapped to uniform numbers by the cumulative normal distribution function and scaled to the ranges of Table~\ref{tab:params}.
+
+In the broader ensemble of Sec.~\ref{sec:distance}, the circuits with gates between distant qubits act on random pairs of qubits, and the longitudinal field added to $\hat H_{\mathrm I}$ is $\sum_i h^z_i\hat\sigma^z_i$.
+
+The networks are implemented in JAX~\cite{JAX2018} with Equinox~\cite{Kidger2021} and trained with the AdamW optimiser~\cite{Loshchilov2019} of Optax~\cite{Optax2020} with a cosine-decay schedule~\cite{Loshchilov2017}. Each residual update is followed by layer normalisation~\cite{Ba2016}, and every multilayer perceptron of the graph network has two affine layers of width $d_h$ with the GELU nonlinearity~\cite{Hendrycks2016}. Each of the $K$ rounds has its own parameters. The learning rate decays to zero over all steps, the validation loss is evaluated after every epoch, and the parameters with the lowest validation loss, summed over all training sizes and layouts, are kept. Every mini-batch contains devices of one size and layout, and the three trained copies differ in their initialisation and batch order. The semidefinite program is solved with CVXPY~\cite{Diamond2016} and the Clarabel solver~\cite{Goulart2024}, and solutions that the solver reports at reduced accuracy are accepted.
+
+
+
+\section*{Data availability}
+The code, the trained networks, the data behind every figure and table, all further numbers quoted as data package, and companion notebooks for data generation, training and evaluation are available at \url{https://github.com/MarcinPlodzien/GNN-for-local-QST}~\cite{Repo}.
+
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,33 @@
+% Panel (e) of Fig. 1: training and test devices.
+\begin{tikzpicture}[scale=1.4,
+    font=\scriptsize,
+    q/.style={circle, draw=black!70, fill=blue!12, minimum size=2.6mm, inner sep=0pt, line width=0.4pt},
+    link/.style={black!55, line width=0.6pt},
+    lab/.style={font=\scriptsize, anchor=north},
+  ]
+  \node[font=\normalsize, anchor=west] at (-0.55,2.55) {(e) devices};
+  \node[font=\small\bfseries, anchor=west] at (-0.2,2.25) {training ($L=4,6,8$)};
+  % chain
+  \foreach \i in {0,...,5} { \node[q] (c\i) at (0.3*\i,1.6) {}; }
+  \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,4} { \draw[link] (c\i) -- (c\j); }
+  \node[lab] at (0.75,1.4) {chain};
+  % ring
+  \foreach \i in {0,...,5} { \node[q] (r\i) at ($(2.6,1.55)+(60*\i:0.42)$) {}; }
+  \foreach \i/\j in {0/1,1/2,2/3,3/4,4/5,5/0} { \draw[link] (r\i) -- (r\j); }
+  \node[lab] at (2.6,1.0) {ring};
+  % ladder
+  \foreach \x in {0,1,2} { \node[q] (la\x) at (3.75+0.32*\x,1.8) {}; \node[q] (lb\x) at (3.75+0.32*\x,1.4) {}; \draw[link] (la\x) -- (lb\x); }
+  \foreach \x [evaluate=\x as \y using int(\x+1)] in {0,1} { \draw[link] (la\x) -- (la\y); \draw[link] (lb\x) -- (lb\y); }
+  \node[lab] at (4.07,1.2) {ladder};
+  \draw[black!35, line width=0.4pt] (-0.25,0.55) -- (4.7,0.55);
+  \node[font=\small\bfseries, anchor=west] at (-0.2,0.3) {test ($L$ up to 32)};
+  % long chain
+  \foreach \i in {0,...,9} { \node[q] (t\i) at (0.24*\i,-0.4) {}; }
+  \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,8} { \draw[link] (t\i) -- (t\j); }
+  \node[lab] at (1.08,-0.6) {chain (seen layout)};
+  % square lattice
+  \foreach \x in {0,...,3} { \foreach \y in {0,...,2} { \node[q] (s\x\y) at (3.2+0.3*\x,-0.1-0.3*\y) {}; } }
+  \foreach \x in {0,...,3} { \foreach \y [evaluate=\y as \z using int(\y+1)] in {0,1} { \draw[link] (s\x\y) -- (s\x\z); } }
+  \foreach \y in {0,...,2} { \foreach \x [evaluate=\x as \w using int(\x+1)] in {0,1,2} { \draw[link] (s\x\y) -- (s\w\y); } }
+  \node[lab] at (3.65,-0.85) {square lattice (unseen)};
+\end{tikzpicture}

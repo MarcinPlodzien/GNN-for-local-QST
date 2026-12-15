@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it and the accompanying paper as below."
+title: "Local quantum state tomography with graph neural networks"
+type: software
+version: 0.1.0
+# date-released: 2026-12-22  # placeholder; set to the actual release date
+authors:
+  - family-names: "Płodzień"
+    given-names: "Marcin"
+abstract: >-
+  Python package for local quantum state tomography with graph neural networks.
+  From finite-shot measurement outcomes in random Pauli bases, a message-passing
+  network on the qubits, pairs and triples of a device reconstructs physical one-,
+  two- and three-qubit reduced density matrices. Networks trained on small
+  simulated devices apply to larger devices and to unseen qubit layouts.
+keywords:
+  - quantum state tomography
+  - reduced density matrices
+  - graph neural networks
+  - randomized measurements
+  - JAX
+preferred-citation:
+  type: article
+  title: "Local quantum state tomography with graph neural networks"
+  authors:
+    - family-names: "Płodzień"
+      given-names: "Marcin"
+  year: 2026
+  journal: "arXiv preprint"
+  notes: "arXiv number to be added"

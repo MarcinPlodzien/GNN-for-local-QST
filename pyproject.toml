@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gnn_qst"
+version = "0.1.0"
+description = "Local quantum state tomography with graph neural networks"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Marcin Płodzień" }]
+keywords = [
+    "quantum state tomography",
+    "reduced density matrices",
+    "graph neural networks",
+    "randomized measurements",
+    "jax",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy",
+    "scipy",
+    "networkx",
+    "jax",
+    "equinox",
+    "optax",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff==0.15.1"]
+figures = ["matplotlib>=3.7"]
+mps = ["quimb>=1.8"]
+sdp = ["cvxpy>=1.4", "clarabel>=0.6"]
+tutorials = ["matplotlib>=3.7", "jupyter"]
+
+[project.scripts]
+gnn-qst-generate = "gnn_qst.cli.generate:main"
+gnn-qst-train = "gnn_qst.cli.train:main"
+gnn-qst-evaluate = "gnn_qst.cli.evaluate:main"
+
+[tool.setuptools.packages.find]
+include = ["gnn_qst*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+src = ["."]
+# Notebooks keep imports next to the cells that use them.
+extend-exclude = ["tutorials"]
+
+[tool.ruff.lint]
+extend-select = ["I"]

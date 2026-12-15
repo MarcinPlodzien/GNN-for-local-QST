@@ -1,0 +1,44 @@
+% Panel (f) of Fig. 1, network architecture: encoders, K rounds of triple, edge and node updates with learned pair messages, decoders, physical output.
+\begin{tikzpicture}[
+    font=\small,
+    box/.style={draw=black!60, rounded corners=2pt, align=center, minimum height=8mm, inner sep=3pt, line width=0.5pt},
+    databox/.style={box, fill=black!6, text width=1.9cm},
+    enc/.style={box, fill=blue!10},
+    upd/.style={box, fill=orange!15, text width=3.6cm},
+    msg/.style={box, fill=blue!18, text width=2.9cm},
+    outbox/.style={box, fill=green!15, text width=3.3cm},
+    arr/.style={-{Stealth[length=2mm]}, line width=0.7pt, black!65},
+  ]
+  \node[font=\normalsize, anchor=west] at (-1.3,2.9) {(f) architecture};
+  % inputs and encoders
+  \node[databox] (xn) at (0,1.6) {qubit data};
+  \node[databox] (xe) at (0,0) {pair data};
+  \node[databox] (xt) at (0,-1.6) {triple data};
+  \node[enc] (en) at (2.05,1.6) {encoder};
+  \node[enc] (ee) at (2.05,0) {encoder};
+  \node[enc] (et) at (2.05,-1.6) {encoder};
+  \draw[arr] (xn) -- (en); \draw[arr] (xe) -- (ee); \draw[arr] (xt) -- (et);
+  % processor
+  \node[upd] (un) at (5.6,1.6) {node update\\ $\bm h\leftarrow\bm h+\phi_h(\bm h,\bm\mu,\bm\nu)$};
+  \node[upd] (ue) at (5.6,0) {edge update\\ $\bm e\leftarrow\bm e+\phi_e(\bm e,\bm h,\bm h)$};
+  \node[upd] (ut) at (5.6,-1.6) {triple update\\ $\bm t\leftarrow\bm t+\phi_t(\bm t,\bm h,\bm h,\bm h)$};
+  \node[msg] (mu) at (9.35,0.55) {pair message $\bm\mu$\\ learned weights $w_{ij}$};
+  \node[msg] (nu) at (9.35,-1.05) {triple message $\bm\nu$\\ mean over triples};
+  \draw[arr] (en) -- (un); \draw[arr] (ee) -- (ue); \draw[arr] (et) -- (ut);
+  \draw[arr] (ue.east) -- (ue.east -| mu.west) ;
+  \draw[arr] (ut.east) -- ++(0.3,0) |- (nu.west);
+  \draw[arr] (mu.north) |- ([yshift=1mm]un.east);
+  \draw[arr] (nu.east) -- ++(0.25,0) |- ([yshift=-1.5mm]un.east);
+  \begin{scope}[on background layer]
+    \node[draw=black!40, dashed, rounded corners=3pt, fit=(un)(ue)(ut)(mu)(nu), inner sep=3mm,
+          label={[font=\small]north:repeated for $K$ rounds}] (proc) {};
+  \end{scope}
+  % decoders and output
+  \node[enc, text width=3.3cm] (dec) at (13.6,1.6) {decoders $\psi_1,\psi_2,\psi_3$};
+  \node[outbox] (chol) at (13.6,0.2) {raw Cholesky vector\\ $+$ learned correction};
+  \node[outbox] (rho) at (13.6,-1.3) {density matrices,\\ averaged over orderings};
+  \draw[arr] (proc.east |- dec) -- (dec);
+  \draw[arr] (dec) -- (chol); \draw[arr] (chol) -- (rho);
+  \node[box, fill=red!10, text width=3.3cm] (loss) at (13.6,-2.65) {loss against the\\ true RDMs (training)};
+  \draw[arr, dashed] (rho) -- (loss);
+\end{tikzpicture}

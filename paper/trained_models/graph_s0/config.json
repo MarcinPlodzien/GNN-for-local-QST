@@ -1,0 +1,52 @@
+{
+  "gnn": {
+    "hidden": 64,
+    "n_layers": 3,
+    "mlp_depth": 2,
+    "node_dim": 11,
+    "edge_dim": 34,
+    "seed": 0,
+    "context": "graph",
+    "n_heads": 4,
+    "top_m": 2,
+    "triples": true,
+    "triple_dim": 118
+  },
+  "extra": {
+    "train": {
+      "epochs": 30,
+      "batch_size": 64,
+      "learning_rate": 0.002,
+      "weight_decay": 0.0001,
+      "grad_clip": 1.0,
+      "w_node": 1.0,
+      "w_cons": 0.1,
+      "w_triple": 1.0,
+      "seed": 0,
+      "log_every": 5
+    },
+    "best_epoch": 29,
+    "train_ids": [
+      "cadb86aa103d",
+      "ffb0e09d71c6",
+      "88f1ffe271a3",
+      "5ff72f582cbe",
+      "025eca97ff09",
+      "d3b138ef98f2",
+      "64556029fea1",
+      "913918a24bf9",
+      "931b336867f1"
+    ],
+    "val_ids": [
+      "8d7c48430af9",
+      "5e01d66eb03f",
+      "0bbbd665b418",
+      "f83256d9becb",
+      "5268c972823c",
+      "b28d8f70e893",
+      "43f9a9558293",
+      "b605b07467fb",
+      "765d511fb839"
+    ]
+  }
+}
